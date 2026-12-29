@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Painel de Fechamento Mensal (dados fictícios)</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<style>
+body{font-family:-apple-system,Segoe UI,Roboto,sans-serif;margin:0;background:#f4f6f8;color:#1d2530}
+header{background:#14213d;color:#fff;padding:18px 24px}
+header h1{margin:0;font-size:20px} header p{margin:4px 0 0;opacity:.8;font-size:13px}
+.aviso{background:#fff4d6;color:#6b4e00;padding:8px 24px;font-size:13px;border-bottom:1px solid #f0dc9c}
+main{padding:20px 24px;max-width:1200px;margin:auto}
+.bar{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:16px;align-items:center}
+select{padding:6px 10px;border-radius:6px;border:1px solid #c9d1da;font-size:14px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-bottom:18px}
+.card{background:#fff;border-radius:10px;padding:14px 16px;box-shadow:0 1px 2px rgba(0,0,0,.06)}
+.card small{color:#5b6775;font-size:12px}
+.card .v{font-size:22px;font-weight:600;margin-top:4px}
+.card .d{font-size:12px;margin-top:4px}
+.pos{color:#1a7f4b}.neg{color:#b42318}
+section{background:#fff;border-radius:10px;padding:16px;margin-bottom:18px;box-shadow:0 1px 2px rgba(0,0,0,.06)}
+section h2{font-size:16px;margin:0 0 10px}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{padding:6px 8px;text-align:right;border-bottom:1px solid #eef1f4}
+th:first-child,td:first-child{text-align:left}
+tr.total td{font-weight:600;background:#f7f9fb}
+.resumo p{margin:0 0 10px;line-height:1.5;font-size:14px}
+canvas{max-height:300px}
+</style></head><body>
+<header><h1>Painel de Fechamento Mensal</h1><p id="sub"></p></header>
+<div class="aviso">Empresa, unidades, anos e valores são fictícios e servem apenas como demonstração de análise.</div>
+<main>
+<div class="bar">
+ <label>Unidade: <select id="bu"></select></label>
+ <label>Mês: <select id="mes"></select></label>
+ <label>Comparar com: <select id="comp">
+   <option value="Forecast">Forecast</option>
+   <option value="Budget">Budget</option>
+   <option value="Ano anterior">Ano anterior</option>
+   <option value="mes_ant">Mês anterior</option>
+ </select></label>
+</div>
+<div class="kpis" id="kpis"></div>
+<section><h2>Evolução mensal do EBITDA</h2><canvas id="grafico"></canvas></section>
+<section><h2>DRE gerencial (R$ mil)</h2><div id="dre"></div></section>
+<section><h2>Custos em foco (R$ mil)</h2><div id="custos"></div></section>
+<section class="resumo"><h2>Resumo executivo</h2><div id="resumo"></div></section>
+</main>
+<script>
+const D = __DADOS__;
+const MESES = D.meses;
+const $ = id => document.getElementById(id);
+const fmt = v => (v<0?"-":"") + Math.abs(Math.round(v)).toLocaleString("pt-BR");
+const dif = (a,b) => b ? (a-b)/Math.abs(b)*100 : 0;
+const cls = v => v>=0 ? "pos" : "neg";
+const ROT = {rb:"Receita bruta",ded:"Deduções",rl:"Receita líquida",mp:"Manpower",ef:"Equipamentos e instalações",adm:"Administrativo",ebitda:"EBITDA",da:"D&A",ebit:"EBIT",fin:"Resultado financeiro",ir:"IR e CSLL",rliq:"Resultado líquido"};
+const UNIDADES = [...D.bus, "Consolidado"];
+UNIDADES.forEach(u => $("bu").add(new Option(u, u)));
+MESES.slice(0, D.ultimo_mes).forEach((m,i) => $("mes").add(new Option(m + "/" + D.ano, i)));
+$("mes").value = D.ultimo_mes - 1;
+$("bu").value = "Consolidado";
+$("sub").textContent = D.empresa + " · fechamento até " + MESES[D.ultimo_mes-1] + "/" + D.ano + " · valores em R$ mil";
+
+function dadoDe(cenario, bu, i) {
+  return D.cenarios[cenario][bu][i];
+}
+function pegar(cenario, bu, i) {
+  if (cenario === "mes_ant") return i > 0 ? dadoDe("Real", bu, i-1) : null;
+  return dadoDe(cenario, bu, i);
+}
+function atualizar() {
+  const bu = $("bu").value, i = +$("mes").value, comp = $("comp").value;
+  const r = dadoDe("Real", bu, i);
+  const c = pegar(comp, bu, i);
+  const nomeComp = comp === "mes_ant" ? "mês anterior" : comp;
+  // KPIs
+  const kp = [
+    ["EBITDA", r.ebitda, c && c.ebitda],
+    ["Receita bruta", r.rb, c && c.rb],
+    ["Receita líquida", r.rl, c && c.rl],
+    ["Margem EBITDA (%)", r.ebitda/r.rl*100, c && c.ebitda/c.rl*100],
+  ];
+  $("kpis").innerHTML = kp.map(([n,v,cv]) => {
+    const isPct = n.includes("%");
+    const d = cv==null ? "sem referência" : (isPct ? "vs "+cv.toFixed(1)+"%: "+((v-cv)>=0?"+":"")+(v-cv).toFixed(1)+" p.p." :
+      "vs "+fmt(cv)+": "+(dif(v,cv)>=0?"+":"")+dif(v,cv).toFixed(1)+"%");
+    const k = cv==null ? "" : (v>=cv?"pos":"neg");
+    return `<div class="card"><small>${n}</small><div class="v">${isPct?v.toFixed(1)+"%":fmt(v)}</div><div class="d ${k}">${d} (${nomeComp})</div></div>`;
+  }).join("");
+  // gráfico
+  const serieReal = D.cenarios.Real[bu].map(x => x.ebitda).slice(0, D.ultimo_mes);
+  const serieComp = (comp==="mes_ant") ? null : D.cenarios[comp][bu].map(x=>x.ebitda).slice(0, D.ultimo_mes);
+  if (window._g) window._g.destroy();
+  window._g = new Chart($("grafico"), {type:"line", data:{labels:MESES.slice(0,D.ultimo_mes), datasets:[
+    {label:"Real", data:serieReal, borderColor:"#14213d", backgroundColor:"#14213d", tension:.25},
+    ...(serieComp ? [{label:comp, data:serieComp, borderColor:"#9aa5b1", borderDash:[6,4], tension:.25}] : [])
+  ]}, options:{plugins:{legend:{position:"bottom"}}, scales:{y:{ticks:{callback:v=>fmt(v)}}}}});
+  // DRE
+  const linhas = ["rb","ded","rl","mp","ef","adm","ebitda","da","ebit","fin","ir","rliq"];
+  let t = `<table><tr><th>Linha</th><th>Real</th><th>${nomeComp}</th><th>Var. %</th></tr>`;
+  linhas.forEach(k => {
+    const v = r[k], cv = c ? c[k] : null;
+    const tot = ["rl","ebitda","ebit","rliq"].includes(k);
+    const vr = cv==null ? "-" : (dif(v,cv)>=0?"+":"")+dif(v,cv).toFixed(1)+"%";
+    t += `<tr class="${tot?"total":""}"><td>${ROT[k]}</td><td>${fmt(v)}</td><td>${cv==null?"-":fmt(cv)}</td><td class="${cv!=null && (v>=cv)?"pos":"neg"}">${vr}</td></tr>`;
+  });
+  $("dre").innerHTML = t + "</table>";
+  // custos em foco
+  const custos = Object.keys(r.custos);
+  let cu = `<table><tr><th>Custo</th><th>Real</th><th>${nomeComp}</th><th>Var. %</th></tr>`;
+  custos.forEach(k => {
+    const v = r.custos[k], cv = c ? c.custos[k] : null;
+    const vr = cv==null ? "-" : (dif(Math.abs(v),Math.abs(cv))>=0?"+":"")+dif(Math.abs(v),Math.abs(cv)).toFixed(1)+"%";
+    cu += `<tr><td>${k}</td><td>${fmt(v)}</td><td>${cv==null?"-":fmt(cv)}</td><td>${vr}</td></tr>`;
+  });
+  $("custos").innerHTML = cu + "</table>";
+  // resumo
+  $("resumo").innerHTML = resumoTexto(bu, i, r, c, nomeComp);
+}
+function resumoTexto(bu, i, r, c, nomeComp) {
+  const m = MESES[i];
+  const ebit = r.ebitda;
+  const marg = (r.ebitda/r.rl*100).toFixed(1);
+  let txt = `<p>${bu} fechou ${m} com receita líquida de R$ ${fmt(r.rl)} mil e EBITDA de R$ ${fmt(ebit)} mil, margem de ${marg}%.`;
+  if (c) {
+    const d1 = dif(r.rl, c.rl), d2 = dif(ebit, c.ebitda);
+    txt += ` Frente a ${nomeComp}, a receita líquida ficou ${d1>=0?"acima":"abaixo"} em ${Math.abs(d1).toFixed(1)}% e o EBITDA ${d2>=0?"acima":"abaixo"} em ${Math.abs(d2).toFixed(1)}%.`;
+  }
+  const maior = Object.entries(r.custos).sort((a,b)=>Math.abs(b[1])-Math.abs(a[1]))[0];
+  txt += ` O maior custo do mês foi ${maior[0].toLowerCase()}, com R$ ${fmt(Math.abs(maior[1]))} mil.</p>`;
+  return txt;
+}
+["bu","mes","comp"].forEach(id => $(id).addEventListener("change", atualizar));
+atualizar();
+</script>
+</body></html>
